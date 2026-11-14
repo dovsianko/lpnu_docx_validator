@@ -30,6 +30,14 @@ jobs:
         with:
           name: gui-screenshots
           path: screenshots/
+      - name: Знімки GUI в лог (base64, для перегляду без доступу до артефактів)
+        if: always() && matrix.python == '3.12'
+        run: |
+          for f in screenshots/*.png; do
+            n=$(basename "$f" .png)
+            convert "$f" -crop 1180x780+0+0 -resize 1000x -quality 72 "/tmp/$n.jpg"
+            echo "SHOT-BEGIN $n"; base64 -w 0 "/tmp/$n.jpg"; echo; echo "SHOT-END $n"
+          done
 
   windows-exe:
     needs: test
