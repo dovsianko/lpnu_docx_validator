@@ -616,6 +616,7 @@ def iks_doc(*, chapter="1 КОНТЕЙНЕРИЗАЦІЯ ЗАСТОСУНКУ", 
            "ВИСНОВКИ", "СПИСОК ВИКОРИСТАНИХ ДЖЕРЕЛ", "ДОДАТКИ"])
     for st in ("Normal", "Heading 2", "Heading 3"):
         b.doc.styles[st].paragraph_format.first_line_indent = Cm(1)
+    b.doc.styles["Normal"].paragraph_format.line_spacing = 1.0  # «1 інтервал» за методичкою
     b.heading("АНОТАЦІЯ")
     b.body("Анотація роботи [1].")
     b.heading("ВСТУП")
@@ -686,3 +687,17 @@ def test_pattern_labels():
     assert pattern_label(r"(?i)^\s*основна\s*\(?\s*технічна\s*\)?\s*частина\s*$") == "ОСНОВНА (ТЕХНІЧНА) ЧАСТИНА"
     assert pattern_label(r"^\s*РОЗДІЛ\s+1\b") == "РОЗДІЛ 1"
     assert pattern_label(r"(?#перший розділ)^\s*1\s") == "перший розділ"
+
+
+def test_iks_answers_from_teacher(check, iks):
+    """Уточнення викладача: інтервал 1; «Рис. 1.1. Назва» теж норм; «ОСНОВНА (ТЕХНІЧНА) ЧАСТИНА» не обов'язкова."""
+    b = iks_doc()
+    for p in b.doc.paragraphs:
+        if p.text.startswith("Рис. 1.1"):
+            p.text = "Рис. 1.1. Схема системи"
+        if p.text.startswith("ОСНОВНА"):
+            p._p.getparent().remove(p._p)
+    rules = rules_of(check(b, iks))
+    assert not {"caption_format", "structure_missing", "paragraph_line_spacing"} & set(rules)
+    b.doc.styles["Normal"].paragraph_format.line_spacing = 1.5
+    assert "paragraph_line_spacing" in rules_of(check(b, iks))
