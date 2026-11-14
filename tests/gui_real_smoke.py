@@ -12,6 +12,7 @@ import tkinter as tk
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+out = Path(sys.argv[1] if len(sys.argv) > 1 else "screenshots").resolve()  # до chdir
 tmp = Path(tempfile.mkdtemp())
 os.environ["DOCX_VALIDATOR_PROFILES"] = str(tmp / "profiles")
 os.chdir(tmp)
@@ -19,7 +20,6 @@ os.chdir(tmp)
 from docbuilder import CourseworkBuilder, good_coursework  # noqa: E402
 from lpnu_docx_validator.gui import AdvancedDialog, App  # noqa: E402
 
-out = Path(sys.argv[1] if len(sys.argv) > 1 else "screenshots").resolve()
 out.mkdir(parents=True, exist_ok=True)
 
 
