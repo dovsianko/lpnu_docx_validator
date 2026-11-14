@@ -78,8 +78,10 @@ def link(parent: tk.Misc, text: str, command: Callable[[], Any], bg: str = C["bg
     lab = tk.Label(parent, text=text, fg=color, bg=bg, cursor="hand2", font=font or F.link, takefocus=1)
     lab.bind("<Button-1>", lambda e: command())
     lab.bind("<Return>", lambda e: command())
-    lab.bind("<Enter>", lambda e: lab.configure(font=F.link_u))
-    lab.bind("<Leave>", lambda e: lab.configure(font=font or F.link))
+    base = font or F.link
+    under = (base[0], base[1], "underline") if isinstance(base, tuple) else F.link_u
+    lab.bind("<Enter>", lambda e: lab.configure(font=under))
+    lab.bind("<Leave>", lambda e: lab.configure(font=base))
     return lab
 
 
@@ -164,8 +166,8 @@ class Field:
         self.frame = tk.Frame(parent, bg=bg)
         if p.type == "bool":
             var: Any = tk.BooleanVar()
-            w: Any = tk.Checkbutton(self.frame, text=p.label, variable=var, bg=bg, activebackground=bg, font=F.body,
-                                    anchor="w", justify="left", wraplength=280, highlightthickness=0)
+            w: Any = tk.Checkbutton(self.frame, text=p.label if show_label else "так", variable=var, bg=bg, activebackground=bg,
+                                    font=F.body, anchor="w", justify="left", wraplength=230, highlightthickness=0)
             w.pack(anchor="w")
             self.get, self.set = var.get, var.set
             self.widget = w
@@ -280,7 +282,7 @@ class HomeScreen(tk.Frame):
         self.out_label = tk.Label(row, text="", bg=C["bg"], fg=C["ink"], font=F.body)
         self.out_label.pack(side="left", padx=6)
         link(row, "змінити", self.choose_out_dir).pack(side="left")
-        link(row, "поруч із роботами", lambda: (self.out_dir.set(""), self._update_out())).pack(side="left", padx=(10, 0))
+        self.reset_out = link(row, "повернути «поруч із роботами»", lambda: (self.out_dir.set(""), self._update_out()), color=C["mute"])
         self._update_out()
         self.more_open = False
 
@@ -377,6 +379,10 @@ class HomeScreen(tk.Frame):
     def _update_out(self) -> None:
         v = self.out_dir.get().strip()
         self.out_label.configure(text=v if v else "поруч із роботами")
+        if v:
+            self.reset_out.pack(side="left", padx=(12, 0))
+        else:
+            self.reset_out.pack_forget()
 
     def set_running(self, running: bool, total: int = 0) -> None:
         if running:
@@ -514,7 +520,7 @@ class ResultsScreen(tk.Frame):
         return out
 
     def _rewrap(self, width: int) -> None:
-        wl = max(280, width - 330)
+        wl = max(280, width - 90)
         for lab in self.wrap_labels:
             try:
                 lab.configure(wraplength=wl)
@@ -600,13 +606,14 @@ class TopicSection(tk.Frame):
             s = tk.Label(txt, text=place, bg=C["card"], fg=C["mute"], font=F.small, anchor="w", justify="left")
             s.pack(anchor="w", pady=(2, 0))
             self.screen.wrap_labels.append(s)
-        acts = tk.Frame(row, bg=C["card"])
-        acts.pack(side="right", anchor="n")
+        acts = tk.Frame(txt, bg=C["card"])
+        acts.pack(anchor="w", pady=(3, 0))
         if search_text(i):
-            link(acts, "Копіювати для пошуку", lambda: self.screen.app.copy_search(i), bg=C["card"]).pack(side="left", padx=(0, 12))
+            link(acts, "Копіювати для пошуку", lambda: self.screen.app.copy_search(i), bg=C["card"],
+                 font=F.small).pack(side="left", padx=(0, 14))
         if i.rule in RULE_BY_ID:
             link(acts, "Не перевіряти таке", lambda: self.screen.app.disable_rule(i.rule), bg=C["card"],
-                 color=C["mute"]).pack(side="left")
+                 color=C["mute"], font=F.small).pack(side="left")
 
 
 # ---------------------------------------------------------------------------
@@ -709,13 +716,13 @@ class CardView(tk.Frame):
             var = tk.BooleanVar(value=s.enabled(gid))
             text = g.title if spec.get("all_checks") else f"Перевіряти: {g.title.lower()}"
             cells.append(tk.Checkbutton(grid, text=text, variable=var, bg=C["card"], activebackground=C["card"], font=F.body,
-                                        anchor="w", justify="left", wraplength=260, highlightthickness=0))
+                                        anchor="w", justify="left", wraplength=230, highlightthickness=0))
             self.check_vars[gid] = var
         for rid in spec.get("severities", []):
             var = tk.BooleanVar(value=s.sev(rid) != "OFF")
             text = "Джерела мають іти в порядку першої згадки" if rid == "source_ref_order" else RULE_BY_ID[rid].title
             cells.append(tk.Checkbutton(grid, text=text, variable=var, bg=C["card"], activebackground=C["card"], font=F.body,
-                                        anchor="w", justify="left", wraplength=260, highlightthickness=0))
+                                        anchor="w", justify="left", wraplength=230, highlightthickness=0))
             self.sev_vars[rid] = var
         for k, w in enumerate(cells):
             w.grid(row=k // 3, column=k % 3, sticky="nw", padx=(0, 16), pady=6)
@@ -782,8 +789,7 @@ class AdvancedDialog(tk.Toplevel):
             for row, p in enumerate([p for p in PARAM_BY_KEY.values() if p.section == sec]):
                 lab = tk.Frame(box, bg=C["card"])
                 lab.grid(row=row, column=0, sticky="nw", padx=(0, 14), pady=4)
-                if p.type != "bool":
-                    tk.Label(lab, text=p.label, bg=C["card"], fg=C["ink"], font=F.body, wraplength=300, justify="left").pack(anchor="w")
+                tk.Label(lab, text=p.label, bg=C["card"], fg=C["ink"], font=F.body, wraplength=300, justify="left").pack(anchor="w")
                 if p.help:
                     tk.Label(lab, text=p.help, bg=C["card"], fg=C["mute"], font=F.small, wraplength=300, justify="left").pack(anchor="w")
                 holder = tk.Frame(box, bg=C["card"])

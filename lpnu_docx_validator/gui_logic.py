@@ -19,6 +19,8 @@ POSITION_LABELS = {"TOP": "у верхньому колонтитулі", "BOTTO
 
 
 def choice_labels(param: Param) -> dict[str, str]:
+    if param.key == "page.margin_check":
+        return {"EXACT": "точно як задано", "AT_LEAST": "не менше заданого"}
     if param.key.endswith("position"):
         return {c: POSITION_LABELS.get(c, c) for c in param.choices}
     if "alignment" in param.key:
