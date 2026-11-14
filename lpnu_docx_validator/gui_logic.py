@@ -174,3 +174,202 @@ def test_regex(pattern: str, sample: str) -> str:
 
 
 SEVERITY_CHOICES = [SEV_LABELS[s] for s in SEVERITIES]
+
+
+# ---------------------------------------------------------------------------
+# Новий інтерфейс: теми зауважень, картки вимог, людські підсумки
+# ---------------------------------------------------------------------------
+
+def plural(n: int, one: str, few: str, many: str) -> str:
+    """plural(3, 'помилка', 'помилки', 'помилок') → '3 помилки'."""
+    n10, n100 = n % 10, n % 100
+    word = one if n10 == 1 and n100 != 11 else (few if 2 <= n10 <= 4 and not 12 <= n100 <= 14 else many)
+    return f"{n} {word}"
+
+
+def errors_text(n: int) -> str:
+    return plural(n, "помилка", "помилки", "помилок")
+
+
+def remarks_text(n: int) -> str:
+    return plural(n, "зауваження", "зауваження", "зауважень")
+
+
+TOPICS: list[tuple[str, str, set[str]]] = [
+    ("page", "Сторінка й нумерація", {"page_setup", "page_numbering", "page_count"}),
+    ("structure", "Структура й зміст", {"structure", "section_endings"}),
+    ("headings", "Заголовки", {"headings"}),
+    ("text", "Текст і шрифт", {"paragraph_formatting", "empty_paragraphs", "typography", "document_hygiene"}),
+    ("objects", "Рисунки, таблиці, формули", {"captions_and_references", "formulas", "tables", "images"}),
+    ("appendices", "Додатки", {"appendices"}),
+    ("sources", "Список джерел і посилання", {"bibliography", "source_references"}),
+]
+TOPIC_TITLES = {t: title for t, title, _ in TOPICS}
+_RULE_TOPIC_OVERRIDES = {"heading_numbering_sequence": "headings", "caption_numbering_sequence": "objects",
+                         "caption_chapter_mismatch": "objects"}
+
+
+def topic_of(rule_id: str) -> str:
+    from .settings import RULE_BY_ID
+    if rule_id in _RULE_TOPIC_OVERRIDES:
+        return _RULE_TOPIC_OVERRIDES[rule_id]
+    r = RULE_BY_ID.get(rule_id)
+    if r is not None:
+        for tid, _, groups in TOPICS:
+            if r.group in groups:
+                return tid
+    return "text"
+
+
+def group_by_topic(issues: Iterable[Any], show_info: bool = False) -> list[tuple[str, str, list[Any]]]:
+    """[(topic_id, назва, [зауваження: помилки першими, далі за порядком у документі])] лише для непорожніх тем."""
+    buckets: dict[str, list[Any]] = {t: [] for t, _, _ in TOPICS}
+    for i in issues:
+        if i.severity == "OFF" or (i.severity == "INFO" and not show_info):
+            continue
+        buckets[topic_of(i.rule)].append(i)
+    order = {"ERROR": 0, "WARNING": 1, "INFO": 2}
+    out = []
+    for tid, title, _ in TOPICS:
+        items = buckets[tid]
+        if items:
+            items.sort(key=lambda i: order.get(i.severity, 3))
+            out.append((tid, title, items))
+    return out
+
+
+def clean_topics(issues: Iterable[Any], settings: Settings) -> list[str]:
+    """Назви тем без жодного зауваження (лише з увімкненими перевірками)."""
+    busy = {topic_of(i.rule) for i in issues if i.severity in {"ERROR", "WARNING"}}
+    out = []
+    for tid, title, groups in TOPICS:
+        if tid not in busy and any(settings.enabled(g) for g in groups):
+            out.append(title.lower() if out else title)
+    return out
+
+
+def outcome_badge(result: Any) -> tuple[str, str]:
+    """(текст, тон) для позначки біля роботи: тон error | warning | ok."""
+    if result.fatal:
+        return "не відкрилась", "error"
+    if result.errors:
+        return errors_text(result.errors), "error"
+    if result.warnings:
+        return remarks_text(result.warnings), "warning"
+    return "✓ Гаразд", "ok"
+
+
+def issue_place(issue: Any) -> str:
+    """«Розділ 1 › 1.2 · знайти у Word: «…»» для другого рядка зауваження."""
+    loc = issue.location or ""
+    ctx = ""
+    m = re.search(r"^Розділ: (.+)$", loc, re.M)
+    if m:
+        ctx = m.group(1).replace(" > ", " › ")
+    elif loc:
+        ctx = loc.splitlines()[0]
+    find = search_text(issue)
+    parts = [p for p in (ctx, f"знайти у Word: «{find}»" if find else "") if p]
+    return " · ".join(parts)
+
+
+# --- картки вимог ---------------------------------------------------------
+
+def _num(v: Any) -> str:
+    return f"{v:g}".replace(".", ",") if isinstance(v, (int, float)) else str(v)
+
+
+def _align(v: str) -> str:
+    return ALIGN_NAMES_UA.get(v, v)
+
+
+def _summary_page(s: Settings) -> str:
+    fmt = "A4" if (s["page.width_cm"], s["page.height_cm"]) == (21.0, 29.7) else f"{_num(s['page.width_cm'])}×{_num(s['page.height_cm'])} см"
+    least = " (не менше)" if s["page.margin_check"] == "AT_LEAST" else ""
+    return (f"{fmt} · поля{least}: ліве {_num(s['page.margin_left_cm'])}, праве {_num(s['page.margin_right_cm'])}, "
+            f"верхнє {_num(s['page.margin_top_cm'])}, нижнє {_num(s['page.margin_bottom_cm'])} см")
+
+
+def _summary_text(s: Settings) -> str:
+    return (f"{s['body_text.font_name']} {_num(s['body_text.font_size_pt'])} · інтервал {_num(s['body_text.line_spacing'])} · "
+            f"відступ {_num(s['body_text.first_line_indent_cm'])} см · {_align(s['body_text.alignment'])}")
+
+
+def _summary_numbering(s: Settings) -> str:
+    if not s.enabled("page_numbering"):
+        return "Не перевіряється"
+    pos = {"TOP": "Зверху", "BOTTOM": "Знизу", "ANY": "Зверху або знизу"}[s["page_numbering.position"]]
+    al = {"LEFT": " ліворуч", "CENTER": " по центру", "RIGHT": " праворуч", "ANY": ""}[s["page_numbering.alignment"]]
+    start = ", починаючи зі змісту" if s["page_numbering.start_from_toc"] else ""
+    return f"{pos}{al}{start}"
+
+
+def _summary_objects(s: Settings) -> str:
+    def where(key: str) -> str:
+        v = s[key]
+        return "" if v == "ANY" else f" {_align(v)}"
+    dot = "дозволена" if s["captions.allow_trailing_dot"] else "без крапки в кінці"
+    return (f"«Рис. 1.1 — Назва»{where('captions.figure_alignment')} під рисунком · "
+            f"«Таблиця 1.1 — Назва»{where('captions.table_alignment')} над таблицею · {dot}").replace("дозволена", "крапка в кінці дозволена")
+
+
+def _summary_sources(s: Settings) -> str:
+    parts = []
+    if s.enabled("page_count"):
+        parts.append(f"обсяг {s['page_count.min_pages']}–{s['page_count.max_pages']} стор.")
+    parts.append("посилання виду [1]")
+    if s.sev("source_ref_order") != "OFF":
+        parts.append("джерела в порядку згадки")
+    if not s["bibliography.online_requires_year"]:
+        parts.append("сайти без року дозволені")
+    out = " · ".join(parts)
+    return out[:1].upper() + out[1:]
+
+
+def _summary_checks(s: Settings) -> str:
+    from .settings import GROUPS
+    on = [g for g in GROUPS if s.enabled(g.id)]
+    off = [g.title.lower() for g in GROUPS if not s.enabled(g.id)]
+    return f"Увімкнено {len(on)} з {len(GROUPS)} груп" + (f" · вимкнено: {', '.join(off[:3])}" + (" …" if len(off) > 3 else "") if off else "")
+
+
+CARDS: list[dict[str, Any]] = [
+    {"id": "page", "title": "Сторінка", "summary": _summary_page,
+     "keys": ["page.margin_left_cm", "page.margin_right_cm", "page.margin_top_cm", "page.margin_bottom_cm", "page.margin_check",
+              "page.width_cm", "page.height_cm", "page.skip_first_word_section", "page.allow_landscape_sections"]},
+    {"id": "text", "title": "Основний текст", "summary": _summary_text,
+     "keys": ["body_text.font_name", "body_text.font_size_pt", "body_text.line_spacing", "body_text.first_line_indent_cm",
+              "body_text.alignment", "body_text.space_before_pt", "body_text.space_after_pt", "body_text.skip_list_items"]},
+    {"id": "numbering", "title": "Номер сторінки", "summary": _summary_numbering,
+     "keys": ["page_numbering.position", "page_numbering.alignment", "page_numbering.start_from_toc"], "checks": ["page_numbering"]},
+    {"id": "objects", "title": "Рисунки й таблиці", "summary": _summary_objects,
+     "keys": ["captions.figure_alignment", "captions.table_alignment", "captions.allow_trailing_dot",
+              "captions.figures_in_layout_tables", "tables.allowed_font_sizes_pt", "images.min_dpi"]},
+    {"id": "sources", "title": "Обсяг і джерела", "summary": _summary_sources,
+     "keys": ["page_count.min_pages", "page_count.max_pages", "bibliography.online_requires_year", "bibliography.min_length"],
+     "checks": ["page_count"], "severities": ["source_ref_order"]},
+    {"id": "checks", "title": "Що перевіряти", "summary": _summary_checks, "keys": [], "all_checks": True},
+]
+
+
+def card_summary(card_id: str, s: Settings) -> str:
+    card = next(c for c in CARDS if c["id"] == card_id)
+    try:
+        return card["summary"](s)
+    except Exception:
+        return ""
+
+
+def reveal_path(path: Path) -> None:
+    """Показати файл у провіднику (з виділенням, де це можливо)."""
+    path = Path(path)
+    if sys.platform.startswith("win"):
+        subprocess.Popen(["explorer", "/select,", str(path)])
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", str(path)])
+    else:
+        subprocess.Popen(["xdg-open", str(path.parent)])
+
+
+def user_copy_name(name: str) -> str:
+    return name if name.endswith("(мій)") else f"{name} (мій)"

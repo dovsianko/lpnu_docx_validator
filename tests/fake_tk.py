@@ -49,6 +49,24 @@ class _Any:
     def __str__(self) -> str:
         return f".w{id(self)}"
 
+    def winfo_width(self) -> int:
+        return 900
+
+    def winfo_height(self) -> int:
+        return 700
+
+    def winfo_children(self) -> list:
+        return [_Any()]
+
+    def find_overlapping(self, *a: Any) -> tuple:
+        return ()
+
+    def gettags(self, *a: Any) -> tuple:
+        return ()
+
+    def bbox(self, *a: Any) -> tuple:
+        return (0, 0, 100, 10)
+
 
 class Variable:
     def __init__(self, master: Any = None, value: Any = None) -> None:
@@ -168,8 +186,9 @@ class Tk(_Any):
     def geometry(self, *a: Any) -> str:
         return "1180x760"
 
-    def after(self, ms: int, fn: Any) -> None:
+    def after(self, ms: int, fn: Any) -> str:
         self.after_calls.append(fn)
+        return "after#1"
 
     def clipboard_clear(self) -> None:
         self.clip = ""
@@ -181,8 +200,10 @@ class Tk(_Any):
 def install() -> dict[str, Any]:
     """Підставляє фальшивий tkinter у sys.modules. Повертає підмодулі для налаштування в тестах."""
     tk = types.ModuleType("tkinter")
-    for name in ("Canvas", "Menu", "Toplevel", "Misc", "Widget", "Frame", "Label"):
+    for name in ("Canvas", "Menu", "Toplevel", "Misc", "Widget", "Frame", "Label", "Button", "Checkbutton", "Radiobutton",
+                 "LabelFrame", "Scrollbar", "Entry"):
         setattr(tk, name, _Any)
+    tk.TclError = RuntimeError
     tk.Tk, tk.StringVar, tk.BooleanVar, tk.Variable = Tk, StringVar, BooleanVar, Variable
     tk.Listbox, tk.Text = Listbox, Text
     ttk = types.ModuleType("tkinter.ttk")
@@ -201,7 +222,10 @@ def install() -> dict[str, Any]:
     fd = types.ModuleType("tkinter.filedialog")
     for name in ("askopenfilename", "asksaveasfilename", "askopenfilenames", "askdirectory"):
         setattr(fd, name, lambda *a, name=name, **kw: answers[name])
-    tk.ttk, tk.messagebox, tk.filedialog = ttk, mb, fd
-    sys.modules.update({"tkinter": tk, "tkinter.ttk": ttk, "tkinter.messagebox": mb, "tkinter.filedialog": fd})
+    font = types.ModuleType("tkinter.font")
+    font.families = lambda root=None: ("DejaVu Sans",)
+    tk.ttk, tk.messagebox, tk.filedialog, tk.font = ttk, mb, fd, font
+    sys.modules.update({"tkinter": tk, "tkinter.ttk": ttk, "tkinter.messagebox": mb, "tkinter.filedialog": fd,
+                        "tkinter.font": font})
     sys.modules.pop("lpnu_docx_validator.gui", None)
     return {"answers": answers, "shown": shown}

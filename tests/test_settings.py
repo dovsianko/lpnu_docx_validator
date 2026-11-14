@@ -150,3 +150,29 @@ def test_rules_markdown_lists_every_rule():
     md = S.rules_markdown()
     for r in S.RULES:
         assert f"`{r.id}`" in md
+
+
+def test_gui_logic_helpers():
+    from types import SimpleNamespace as NS
+    from lpnu_docx_validator.gui_logic import (CARDS, card_summary, clean_topics, errors_text, group_by_topic, issue_place,
+                                               outcome_badge, plural, remarks_text, topic_of)
+    assert errors_text(1) == "1 помилка" and errors_text(3) == "3 помилки" and errors_text(11) == "11 помилок"
+    assert remarks_text(21) == "21 зауваження" and plural(5, "робота", "роботи", "робіт") == "5 робіт"
+    assert {topic_of(r.id) for r in S.RULES} <= {"page", "structure", "headings", "text", "objects", "appendices", "sources"}
+    assert topic_of("heading_numbering_sequence") == "headings" and topic_of("caption_numbering_sequence") == "objects"
+    issues = [NS(rule="double_space", severity="WARNING", message="m", location="", details=[]),
+              NS(rule="caption_missing", severity="ERROR", message="m", location="", details=[]),
+              NS(rule="info", severity="INFO", message="m", location="", details=[])]
+    groups = group_by_topic(issues)
+    assert [g[0] for g in groups] == ["text", "objects"]
+    s = default_settings()
+    clean = clean_topics(issues, s)
+    assert clean[0] == "Сторінка й нумерація" and "текст і шрифт" not in clean
+    assert outcome_badge(NS(fatal=None, errors=2, warnings=5)) == ("2 помилки", "error")
+    assert outcome_badge(NS(fatal=None, errors=0, warnings=0)) == ("✓ Гаразд", "ok")
+    loc = "Розділ: РОЗДІЛ 1 > 1.2 Огляд\nПошук у Word: «Як видно з рисунка»\nТехнічно: абз. 5"
+    assert issue_place(NS(location=loc)) == "РОЗДІЛ 1 › 1.2 Огляд · знайти у Word: «Як видно з рисунка»"
+    for c in CARDS:
+        assert card_summary(c["id"], s)
+        for k in c["keys"]:
+            assert k in S.PARAM_BY_KEY

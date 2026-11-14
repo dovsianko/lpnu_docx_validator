@@ -21,10 +21,15 @@ jobs:
       - run: pip install -r requirements_docx_validator.txt pytest ruff
       - run: ruff check lpnu_docx_validator tests
       - run: pytest -q
-      - name: GUI у справжньому tkinter (xvfb)
+      - name: GUI у справжньому tkinter (xvfb) + знімки екранів
         run: |
-          sudo apt-get update && sudo apt-get install -y xvfb python3-tk
-          xvfb-run -a python tests/gui_real_smoke.py
+          sudo apt-get update && sudo apt-get install -y xvfb python3-tk imagemagick fonts-dejavu
+          xvfb-run -a -s "-screen 0 1280x860x24" python tests/gui_real_smoke.py screenshots
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.python == '3.12'
+        with:
+          name: gui-screenshots
+          path: screenshots/
 
   windows-exe:
     needs: test
