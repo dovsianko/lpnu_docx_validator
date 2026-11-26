@@ -71,6 +71,8 @@ def check_structure(ctx: Ctx) -> None:
         if i2 < i1:
             ctx.rep.add("structure_order", f"«{l2}» розміщено раніше за «{l1}»", ctx.blocks[i2])
 
+    _check_volumes(ctx)
+
     if m.toc_pos is not None:
         toc_block = ctx.blocks[m.toc_pos]
         if not m.has_toc_field:
@@ -78,6 +80,105 @@ def check_structure(ctx: Ctx) -> None:
                         details=["Посилання → Зміст → Автоматичний зміст. Тоді номери сторінок оновлюються самі."])
         else:
             _check_toc_matches(ctx)
+
+
+CYR = re.compile("[А-Яа-яІіЇїЄєҐґ]")
+LAT = re.compile("[A-Za-z]")
+
+
+def _block_chars(ctx: Ctx, b: Block) -> float:
+    """Умовна «вага» блока в знаках: текст + висота рисунків + рядки таблиць."""
+    from ..docmodel import EMU_PER_CM, NS, xp
+    if b.kind == "table":
+        rows = len(xp(b.el, "./w:tr"))
+        cells = "".join(t.text or "" for t in b.el.iter(f"{{{NS['w']}}}t"))
+        return len(cells) + rows * 40
+    chars = float(len(b.text))
+    if b.kind in {"image_paragraph", "figure_caption"} and b.el is not None:
+        cpp = ctx.s["structure.chars_per_page"]
+        for ext in xp(b.el, ".//wp:extent"):
+            cy = int(ext.get("cy") or 0) / EMU_PER_CM
+            chars += cy / 24.7 * cpp  # висота рисунка як частка висоти тексту сторінки
+    return chars
+
+
+def _part_ranges(ctx: Ctx, pattern: str) -> list[tuple[int, int]]:
+    """Діапазони [початок, кінець) розділів, заголовок яких збігається з pattern; кінець — наступний заголовок 1-го рівня."""
+    rx = re.compile(pattern)
+    out = []
+    blocks = ctx.blocks
+    heads = [i for i, b in enumerate(blocks) if b.kind == "heading" and (b.heading_level or 1) == 1]
+    for k, i in enumerate(heads):
+        if rx.match(blocks[i].text):
+            end = next((j for j in heads[k + 1:]), len(blocks))
+            out.append((i, end))
+    return out
+
+
+def _check_volumes(ctx: Ctx) -> None:
+    s = ctx.s
+    blocks = ctx.blocks
+    cpp = s["structure.chars_per_page"]
+    # анотація: окремо українська й іншомовна частини
+    limit = s["structure.annotation_max_chars"]
+    if limit:
+        ann_re = re.compile(r"(?i)^\s*(анотація|реферат|abstract|annotation|summary)\s*$")
+        start = next((i for i, b in enumerate(blocks) if b.kind in {"heading", "paragraph"} and ann_re.match(b.text)), None)
+        if start is not None:
+            ua = foreign = 0
+            for b in blocks[start + 1:]:
+                if b.kind in {"heading", "toc_entry"} and not ann_re.match(b.text):
+                    break
+                if ctx.model.toc_pos is not None and b.index - 1 >= ctx.model.toc_pos:
+                    break
+                if b.kind != "paragraph" or ann_re.match(b.text):
+                    continue
+                if len(LAT.findall(b.text)) > len(CYR.findall(b.text)):
+                    foreign += len(b.text)
+                else:
+                    ua += len(b.text)
+            for n, lang in ((ua, "українською"), (foreign, "іноземною мовою")):
+                if n > limit:
+                    ctx.rep.add("annotation_too_long", f"анотація {lang}: {n} знаків, допустимо до {limit}", blocks[start])
+    # вступ і висновки
+    for key, pattern, name in (("structure.max_pages_intro", r"(?i)^\s*вступ\s*$", "Вступ"),
+                               ("structure.max_pages_conclusions", r"(?i)^\s*(загальні\s+)?висновки(\s+(і|та)\s+пропозиції)?\s*$", "Висновки")):
+        lim = s[key]
+        if lim is None:
+            continue
+        for a, e in _part_ranges(ctx, pattern):
+            if blocks[a].in_front_matter:
+                continue
+            pages = sum(_block_chars(ctx, b) for b in blocks[a + 1:e]) / cpp
+            if pages > lim:
+                ctx.rep.add("part_too_long", f"{name}: орієнтовно {pages:.1f} стор., допустимо до {lim:g}", blocks[a],
+                            details=[f"Оцінка за обсягом тексту ({cpp} знаків ≈ 1 сторінка)."])
+    # частки розділів
+    limits: dict[str, tuple[float, float]] = {}
+    for line in s["structure.chapter_share_limits"]:
+        mm = re.match(r"^\s*(\d+)\s*=\s*(\d+(?:[.,]\d+)?)\s*-\s*(\d+(?:[.,]\d+)?)\s*$", line)
+        if mm:
+            limits[mm.group(1)] = (float(mm.group(2).replace(",", ".")), float(mm.group(3).replace(",", ".")))
+    if limits:
+        sec_re = re.compile(s["headings.section_heading_pattern"])
+        main = [b for b in blocks if b.region == "main"]
+        total = sum(_block_chars(ctx, b) for b in main) or 1.0
+        chapters: dict[str, float] = {}
+        heads: dict[str, Block] = {}
+        for b in main:
+            if b.chapter is not None:
+                chapters[b.chapter] = chapters.get(b.chapter, 0.0) + _block_chars(ctx, b)
+            if b.kind == "heading":
+                m = sec_re.match(b.text)
+                if m:
+                    heads.setdefault(m.group("num"), b)
+        for num, (lo, hi) in limits.items():
+            if num not in chapters:
+                continue
+            share = chapters[num] / total * 100
+            if share < lo or share > hi:
+                ctx.rep.add("chapter_share", f"розділ {num}: орієнтовно {share:.0f} % обсягу, норма {lo:g}–{hi:g} %", heads.get(num),
+                            location=None if num in heads else "Обсяг розділів")
 
 
 def _check_toc_matches(ctx: Ctx) -> None:
@@ -93,10 +194,10 @@ def _check_toc_matches(ctx: Ctx) -> None:
     max_lvl = ctx.s["structure.toc_max_level"]
     toc_pos = ctx.model.toc_pos
     heads = [b for i, b in enumerate(ctx.blocks)
-             if b.kind == "heading" and i != toc_pos and (b.heading_level or 1) <= max_lvl
+             if b.kind == "heading" and i != toc_pos and (b.heading_level or 1) <= max_lvl and not b.extra.get("chapter_title")
              and (toc_pos is None or i > toc_pos or b.text != ctx.blocks[toc_pos].text)]
     entry_keys = [_norm(re.sub(r"[\s.…·_\-]*\d+\s*$", "", e.text)) for e in entries]
-    head_keys = [_norm(h.text) for h in heads]
+    head_keys = [_norm(f"{h.text} {h.extra['title']}" if h.extra.get("title") else h.text) for h in heads]
 
     def matches(a: str, b: str) -> bool:
         return a == b or (min(len(a), len(b)) >= 5 and (a.startswith(b) or b.startswith(a)))
@@ -156,6 +257,7 @@ def check_headings(ctx: Ctx) -> None:
     s = ctx.s
     sec_re = re.compile(s["headings.section_heading_pattern"])
     num_re = re.compile(s["headings.numbered_heading_pattern"])
+    app_re = re.compile(s["appendices.heading_pattern"])
     for pos, b in ctx.in_regions("main", "bibliography", "appendix"):
         if b.kind != "heading":
             continue
@@ -186,11 +288,18 @@ def check_headings(ctx: Ctx) -> None:
             if len(letters) > 8 and letters == letters.upper():
                 ctx.rep.add("heading_subsection_case", "назва підрозділу написана повністю великими літерами", b, label="заголовок")
         exp = s["headings.section_alignment"] if lvl == 1 else s["headings.subsection_alignment"]
+        if app_re.match(text):
+            exp = s["appendices.heading_alignment"]
         if exp != "ANY":
             got = ctx.r.alignment(b.el)
             if got != exp:
                 ctx.rep.add("heading_alignment", f"вирівнювання заголовка: {ALIGN_NAMES_UA[got]}, очікується {ALIGN_NAMES_UA[exp]}",
                             b, label="заголовок")
+        if b.extra.get("chapter_title"):
+            letters = re.sub(r"[^A-Za-zА-Яа-яІіЇїЄєҐґ]", "", text)
+            if letters and letters != letters.upper():
+                ctx.rep.add("heading_section_case", "назву розділу слід писати великими літерами", b, label="заголовок")
+            continue  # назва розділу під «РОЗДІЛ N»: та сама сторінка, вирівнювання — як у розділу
         if lvl == 1 and not _starts_new_page(ctx, pos):
             ctx.rep.add("section_new_page", "заголовок має починатися з нової сторінки", b, label="заголовок",
                         details=["Поставте розрив сторінки (Ctrl+Enter) перед заголовком або «Абзац → З нової сторінки»."])

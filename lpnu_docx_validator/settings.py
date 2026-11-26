@@ -184,6 +184,18 @@ PARAMS: tuple[Param, ...] = (
           "Назву для звіту можна задати коментарем: (?#перший розділ)^1\\s.", advanced=True),
     Param("structure.toc_forbidden_patterns", "regex_list", [], "Чого не має бути у змісті",
           "Наприклад, індивідуальне завдання, яке за методичкою не вноситься у зміст.", advanced=True),
+    Param("structure.annotation_max_chars", "int", 0, "Анотація: максимум знаків для кожної мови",
+          "0 — не перевіряти. Рахуються знаки з пробілами окремо для українського й іншомовного тексту.", min=0, max=100000),
+    Param("structure.chars_per_page", "int", 1800, "Скільки знаків умовно вміщує сторінка",
+          "Для орієнтовної оцінки обсягу вступу, висновків і розділів за текстом (без рисунків і таблиць).",
+          advanced=True, min=500, max=10000),
+    Param("structure.max_pages_intro", "float", None, "Вступ: не більше сторінок", "Порожньо — не перевіряти. Оцінюється за кількістю знаків.",
+          nullable=True, min=0, max=100),
+    Param("structure.max_pages_conclusions", "float", None, "Висновки: не більше сторінок",
+          "Порожньо — не перевіряти. Оцінюється за кількістю знаків.", nullable=True, min=0, max=100),
+    Param("structure.chapter_share_limits", "list", [], "Частка кожного розділу в обсязі роботи, %",
+          "Рядок на розділ: «1=0-25» — розділ 1 займає не більше 25 % тексту основної частини. Оцінка за кількістю знаків.",
+          advanced=True),
     Param("structure.toc_max_level", "int", 3, "Найглибший рівень заголовків у змісті",
           "Заголовки глибших рівнів не мусять бути в змісті.", advanced=True, min=1, max=9),
 
@@ -194,8 +206,9 @@ PARAMS: tuple[Param, ...] = (
           "Шаблон заголовка підрозділу", advanced=True),
     Param("headings.intro_like_heading_pattern", "regex",
           r"(?i)^\s*(зміст|вступ|висновки|висновок|список\s+використаних\s+джерел|перелік\s+використаних\s+джерел|"
-          r"список\s+використаної\s+літератури|список\s+літератури|перелік\s+умовних\s+позначень.*|додатки?|додаток\s+\S+.*|"
-          r"анотація|реферат|abstract|індивідуальне\s+завдання|завдання|основна\s*\(?\s*технічна\s*\)?\s*частина)\s*$",
+          r"список\s+використаної\s+літератури|список\s+літератури|перелік\s+умовних\s+(позначень|скорочень).*|додатки?|додаток\s+\S+.*|"
+          r"анотація|реферат|abstract|індивідуальне\s+завдання|завдання|основна\s*\(?\s*технічна\s*\)?\s*частина|"
+          r"висновки\s+(і|та)\s+пропозиції|атрибуція\s+використання\s+штучного\s+інтелекту)\s*$",
           "Шаблон структурних заголовків без номера", advanced=True),
     Param("headings.section_alignment", "choice", "ANY", "Вирівнювання заголовків розділів",
           "ANY — не перевіряти.", choices=ALIGN_CHOICES + ("ANY",)),
@@ -229,7 +242,7 @@ PARAMS: tuple[Param, ...] = (
           "Студенти часто ставлять рисунок і підпис у таблицю для вирівнювання. Якщо увімкнено — це не вважається таблицею."),
 
     # --- формули ---
-    Param("formulas.number_pattern", "regex", r"\(\s*(?P<num>\d+(?:\.\d+)*)\s*\)\s*$", "Шаблон номера формули",
+    Param("formulas.number_pattern", "regex", r"\(\s*(?P<num>(?:\d+|[А-ЯҐЄІЇA-Z])(?:\.\d+)+|\d+)\s*\)\s*$", "Шаблон номера формули",
           "Номер праворуч у тому ж абзаці, що й формула: (2.1).", advanced=True),
     Param("formulas.reference_pattern", "regex", r"(?i)(?:формул\w*\s*\(?\s*|\()(?P<num>\d+\.\d+)\s*\)?",
           "Шаблон згадки формули в тексті", advanced=True),
@@ -240,6 +253,8 @@ PARAMS: tuple[Param, ...] = (
 
     # --- додатки ---
     Param("appendices.heading_pattern", "regex", r"^\s*ДОДАТОК\s+(?P<letter>[A-ZА-ЯҐЄІЇ])\b", "Шаблон заголовка додатка", advanced=True),
+    Param("appendices.heading_alignment", "choice", "ANY", "Вирівнювання заголовка «Додаток А»",
+          "ANY — не перевіряти. Деякі методички вимагають «Додаток А» у правому верхньому куті.", choices=ALIGN_CHOICES + ("ANY",)),
     Param("appendices.forbidden_letters", "str", "ҐЄЗІЇЙОЧЬ", "Літери, якими не можна позначати додатки",
           "За ДСТУ 3008:2015: Ґ, Є, З, І, Ї, Й, О, Ч, Ь."),
     Param("appendices.reference_pattern", "regex", r"(?i)(?<!\w)(?:додат\w*|дод\.)\s+(?P<letter>[A-ZА-ЯҐЄІЇ])(?!\w)",
@@ -258,6 +273,9 @@ PARAMS: tuple[Param, ...] = (
     Param("bibliography.article_markers_pattern", "regex",
           r"(?i)(журнал|збірник|conference|конференц|вісник|proceedings|journal|тези|матеріали)",
           "Ознаки статті/тез", "Для таких джерел очікуються сторінки.", advanced=True),
+    Param("bibliography.min_sources", "int", 0, "Мінімальна кількість джерел", "0 — не перевіряти.", min=0, max=1000),
+    Param("bibliography.min_foreign_share", "int", 0, "Мінімальна частка іншомовних джерел, %",
+          "0 — не перевіряти. Іншомовним вважається опис, набраний переважно латиницею.", min=0, max=100),
     Param("bibliography.online_requires_year", "bool", True, "Вимагати рік і для електронних ресурсів",
           "Вимкніть, якщо методичка дозволяє описувати сайт без року (лише назва й URL)."),
     Param("bibliography.min_length", "int", 25, "Мінімальна довжина опису джерела, символів", min=0, max=500),
@@ -269,6 +287,8 @@ PARAMS: tuple[Param, ...] = (
     # --- обсяг ---
     Param("page_count.min_pages", "int", 35, "Мінімальна кількість сторінок", min=0, max=1000),
     Param("page_count.max_pages", "int", 50, "Максимальна кількість сторінок", min=0, max=1000),
+    Param("page_count.exclude_appendices", "bool", False, "Рахувати сторінки лише до додатків",
+          "Точно — лише з LibreOffice; без нього загальна кількість сторінок із метаданих Word, і перевищення лише позначається."),
 
     # --- звіт ---
     Param("report.max_per_rule", "int", 10, "Скільки однакових повідомлень показувати",
@@ -297,6 +317,10 @@ RULES: tuple[RuleDef, ...] = (
       "Без цього титульна частина може потрапити в перевірки."),
     R("toc_manual", "structure", "WARNING", "Зміст набрано вручну", "Немає автоматичного змісту Word (поле TOC)."),
     R("toc_outdated", "structure", "WARNING", "Зміст не відповідає заголовкам", "Зміст треба оновити (F9) або виправити заголовки."),
+    R("annotation_too_long", "structure", "WARNING", "Анотація задовга"),
+    R("part_too_long", "structure", "WARNING", "Вступ або висновки задовгі", "Оцінка за кількістю знаків (structure.chars_per_page)."),
+    R("chapter_share", "structure", "INFO", "Частка розділу в обсязі роботи поза нормою",
+      "Орієнтовно, за кількістю знаків тексту (рисунки й таблиці не враховуються)."),
     R("toc_forbidden_entry", "structure", "WARNING", "У змісті є зайвий пункт", "Наприклад, індивідуальне завдання (див. structure.toc_forbidden_patterns)."),
     # основний текст
     R("paragraph_alignment", "paragraph_formatting", "WARNING", "Вирівнювання абзацу"),
@@ -353,6 +377,8 @@ RULES: tuple[RuleDef, ...] = (
     R("source_missing_access_date", "bibliography", "WARNING", "Немає дати звернення до електронного ресурсу"),
     R("source_missing_url", "bibliography", "WARNING", "«URL/Режим доступу» без самого посилання"),
     R("source_article_pages", "bibliography", "WARNING", "Немає сторінок статті («С. 10–15»)"),
+    R("bibliography_too_few", "bibliography", "ERROR", "Замало джерел"),
+    R("bibliography_foreign_share", "bibliography", "WARNING", "Замало іншомовних джерел"),
     # посилання на джерела
     R("source_refs_missing_all", "source_references", "ERROR", "У тексті немає жодного посилання на джерела"),
     R("source_ref_unknown_number", "source_references", "ERROR", "Посилання на неіснуюче джерело"),

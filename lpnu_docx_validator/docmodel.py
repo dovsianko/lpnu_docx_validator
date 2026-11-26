@@ -530,8 +530,10 @@ class Classifier:
         return by_number
 
     def level_from_number(self, text: str) -> Optional[int]:
-        if self.section_re.match(text) or self.intro_re.match(text) or self.appendix_re.match(text):
+        if self.section_re.match(text):
             return 1
+        if (self.intro_re.match(text) or self.appendix_re.match(text)) and not (len(text) > 40 and re.search(r"[.,;:]$", text)):
+            return 1  # «Додаток А містить лістинг.» — це речення, а не заголовок
         m = self.numbered_re.match(text)
         if m:
             title = text[m.end("num"):].lstrip(". ")
@@ -686,6 +688,21 @@ def build_model(path: Path, settings: Settings, doc: Optional[_Document] = None)
     has_toc_field = any(i.split(" ")[0].upper() == "TOC" for i in field_instructions(body)) or bool(
         xp(body, ".//w:sdt[w:sdtPr/w:docPartObj/w:docPartGallery[@w:val='Table of Contents']]"))
 
+    # «РОЗДІЛ 1» окремим рядком + назва на наступному: це один заголовок
+    bare_re = re.compile(r"(?i)^\s*розділ\s+\d+\.?\s*$")
+    for i, b in enumerate(blocks):
+        if b.kind != "heading" or not bare_re.match(b.text):
+            continue
+        j = next((k for k in range(i + 1, len(blocks)) if blocks[k].kind != "empty"), None)
+        if j is None:
+            continue
+        t = blocks[j]
+        if t.kind in {"heading", "paragraph"} and t.text and len(t.text) <= 200 and not cls.section_re.match(t.text) \
+                and not cls.numbered_re.match(t.text):
+            t.kind, t.heading_level = "heading", b.heading_level or 1
+            t.extra["chapter_title"] = True
+            b.extra["title"] = t.text
+
     # контекст, регіони, номер розділу
     section_title, sub_title, chapter = "", "", None
     for i, b in enumerate(blocks):
@@ -696,7 +713,9 @@ def build_model(path: Path, settings: Settings, doc: Optional[_Document] = None)
             b.region = "appendix"
         elif bib_start is not None and i >= bib_start:
             b.region = "bibliography"
-        if b.kind == "heading":
+        if b.kind == "heading" and b.extra.get("chapter_title"):
+            section_title = f"{section_title} {b.text}".strip()
+        elif b.kind == "heading":
             m = cls.section_re.match(b.text)
             if m or (b.heading_level or 1) == 1:
                 # розділ: «РОЗДІЛ 1 …» / «1 НАЗВА» (навіть якщо стиль «Заголовок 2» під «ОСНОВНА ЧАСТИНА») або інша частина 1-го рівня

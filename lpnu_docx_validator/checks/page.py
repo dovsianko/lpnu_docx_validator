@@ -195,8 +195,8 @@ def check_page_numbering(ctx: Ctx) -> None:
             first_hidden = not first_has
         is_start = i == start_sec
         first_text = next((b for b in blocks if b.section_no == i and b.text), None)
-        starts_before = (is_start and start_block is not None and first_text is not None
-                         and first_text.index < start_block.index)
+        starts_before = (s["page_numbering.start_from_toc"] and is_start and start_block is not None
+                         and first_text is not None and first_text.index < start_block.index)
         if starts_before:
             if not first_hidden:
                 ctx.rep.add("page_number_section_start", "Word-секція з номерами сторінок починається раніше за ЗМІСТ",
@@ -228,7 +228,8 @@ def _pages_from_props(path: Path) -> Optional[int]:
     return None
 
 
-def _pages_via_libreoffice(path: Path) -> Optional[int]:
+def _render_via_libreoffice(path: Path) -> Optional[tuple[int, Optional[list[str]]]]:
+    """(кількість сторінок, текст кожної сторінки або None) з PDF, зробленого LibreOffice."""
     soffice = shutil.which("soffice") or shutil.which("libreoffice")
     if not soffice:
         for cand in (r"C:\Program Files\LibreOffice\program\soffice.exe", r"C:\Program Files (x86)\LibreOffice\program\soffice.exe"):
@@ -246,27 +247,76 @@ def _pages_via_libreoffice(path: Path) -> Optional[int]:
         pdfs = list(Path(tmp).glob("*.pdf"))
         if not pdfs:
             return None
-        data = pdfs[0].read_bytes()
         try:
             from pypdf import PdfReader  # type: ignore
-            return len(PdfReader(str(pdfs[0])).pages)
+            reader = PdfReader(str(pdfs[0]))
+            texts = []
+            for page in reader.pages:
+                try:
+                    texts.append(page.extract_text() or "")
+                except Exception:
+                    texts.append("")
+            return len(reader.pages), texts
         except Exception:
             import re
-            n = len(re.findall(rb"/Type\s*/Page(?!s)", data))
-            return n or None
+            n = len(re.findall(rb"/Type\s*/Page(?!s)", pdfs[0].read_bytes()))
+            return (n, None) if n else None
+
+
+def _pages_via_libreoffice(path: Path) -> Optional[int]:
+    r = _render_via_libreoffice(path)
+    return r[0] if r else None
+
+
+def _pages_before_appendices(ctx: Ctx, texts: list[str]) -> Optional[int]:
+    """Номер сторінки, на якій починаються додатки (рядок, що повністю збігається із заголовком додатка/ДОДАТКИ)."""
+    import re
+    if ctx.model.appendix_start is None:
+        return None
+    app_re = re.compile(ctx.s["appendices.heading_pattern"])
+    first = ctx.blocks[ctx.model.appendix_start].text.strip()
+    candidates = {first.lower(), "додатки"}
+    started = False
+    for k, t in enumerate(texts):
+        lines = [x.strip() for x in t.splitlines() if x.strip()]
+        if not started:
+            started = any(re.match(r"(?i)^вступ$", x) for x in lines)
+            continue
+        for x in lines:
+            if x.lower() in candidates or (app_re.match(x) and len(x) < 40):
+                return k  # сторінки 1..k — до додатків
+    return None
 
 
 def check_page_count(ctx: Ctx) -> None:
-    pages, source = _pages_via_libreoffice(ctx.model.path), "рендер LibreOffice"
+    lo, hi = ctx.s["page_count.min_pages"], ctx.s["page_count.max_pages"]
+    exclude = ctx.s["page_count.exclude_appendices"]
+    rendered = _render_via_libreoffice(ctx.model.path)
+    pages, source, exact = None, "", True
+    if rendered is not None:
+        pages, source = rendered[0], "рендер LibreOffice"
+        if exclude and ctx.model.appendix_start is not None:
+            before = _pages_before_appendices(ctx, rendered[1]) if rendered[1] else None
+            if before is not None:
+                pages, source = before, "рендер LibreOffice, до першої сторінки додатків"
+            else:
+                exact = False
     if pages is None:
         pages, source = _pages_from_props(ctx.model.path), "метадані DOCX (останнє збереження у Word)"
+        exact = not (exclude and ctx.model.appendix_start is not None)
     if pages is None:
         ctx.rep.add("page_count_unknown", "не вдалося визначити кількість сторінок", location="Обсяг роботи",
                     details=["Встановіть LibreOffice для точного підрахунку."])
         return
-    lo, hi = ctx.s["page_count.min_pages"], ctx.s["page_count.max_pages"]
-    if pages < lo or pages > hi:
-        ctx.rep.add("page_count_out_of_range", f"обсяг: {pages} стор., очікується {lo}–{hi}", location="Обсяг роботи",
+    scope = "без додатків" if exclude else "загалом"
+    if pages < lo:
+        ctx.rep.add("page_count_out_of_range", f"обсяг: {pages} стор. ({'разом із додатками' if not exact else scope}), "
+                    f"очікується {lo}–{hi}", location="Обсяг роботи", details=[f"Джерело підрахунку: {source}."])
+    elif pages > hi and exact:
+        ctx.rep.add("page_count_out_of_range", f"обсяг {scope}: {pages} стор., очікується {lo}–{hi}", location="Обсяг роботи",
                     details=[f"Джерело підрахунку: {source}."])
+    elif pages > hi:
+        ctx.rep.add("page_count_unknown", f"разом із додатками {pages} стор.; без додатків має бути {lo}–{hi} — "
+                    "перевірте вручну (для точного підрахунку встановіть LibreOffice)", location="Обсяг роботи")
     else:
-        ctx.rep.info(f"обсяг: {pages} стор. (норма {lo}–{hi}); джерело: {source}", location="Обсяг роботи")
+        ctx.rep.info(f"обсяг {scope}: {pages} стор. (норма {lo}–{hi}); джерело: {source}", location="Обсяг роботи")

@@ -92,6 +92,19 @@ def check_bibliography(ctx: Ctx) -> None:
                 ctx.rep.add("source_missing_url", "є «URL/Режим доступу», але немає самого посилання", b, label=label)
         if article_re.search(text) and not pages_re.search(text):
             ctx.rep.add("source_article_pages", "схоже на статтю/тези, але не вказано сторінки («С. 10–15»)", b, label=label)
+    min_n = s["bibliography.min_sources"]
+    if min_n and len(entries) < min_n:
+        ctx.rep.add("bibliography_too_few", f"у списку {len(entries)} джерел, потрібно щонайменше {min_n}", head)
+    share_min = s["bibliography.min_foreign_share"]
+    if share_min and entries:
+        def foreign(t: str) -> bool:
+            t = re.sub(r"(?i)(https?://|www\.)\S+|URL:?|DOI:?\s*\S+", "", t)
+            return len(re.findall("[A-Za-z]", t)) > len(re.findall("[А-Яа-яІіЇїЄєҐґ]", t))
+        n_f = sum(1 for e in entries if foreign(e.text))
+        share = n_f / len(entries) * 100
+        if share < share_min:
+            ctx.rep.add("bibliography_foreign_share", f"іншомовних джерел {n_f} з {len(entries)} ({share:.0f} %), "
+                        f"потрібно не менше {share_min} %", head)
     ctx.rep.info(f"розпізнано джерел: {len(entries)}; перевірка ДСТУ 8302 виконана евристично", head)
 
 
